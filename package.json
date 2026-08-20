@@ -15,10 +15,12 @@
   },
   "dependencies": {
     "@octokit/rest": "^22.0.1",
+    "@openai/agents": "^0.17.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "inngest": "^4.18.1",
-    "octokit": "^5.0.5"
+    "octokit": "^5.0.5",
+    "zod": "^4.4.3"
   },
   "allowScripts": {
     "protobufjs@7.6.5": true,

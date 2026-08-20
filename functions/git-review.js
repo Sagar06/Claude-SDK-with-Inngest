@@ -1,8 +1,9 @@
-import { step } from "inngest";
+import { step } from "inngest"; // Start dev server: npx inngest-cli dev -u http://localhost:3000/api/inngest
 import { inngest } from "../inngest/client.js";
 import { octokit } from "../lib/github.js";
 import { channel } from "inngest/realtime";
-
+import { run } from "@openai/agents";
+import { githubPRAgent } from "../agents/github-review-agent.js";
 export const githubPullResquestReview = inngest.createFunction(
   {
     id: "github-pr-review",
@@ -35,6 +36,10 @@ export const githubPullResquestReview = inngest.createFunction(
             number: pullrequestObject.data.number,
             url: pullrequestObject.data.url,
             comments: pullrequestObject.data.comments,
+            head: {
+              ref: pullrequestObject.data.head.ref,
+              sha: pullrequestObject.data.head.sha,
+            },
           };
         } catch (error) {
           return null;
@@ -70,6 +75,74 @@ export const githubPullResquestReview = inngest.createFunction(
         additions: change.additions,
         previous_filename: change.previous_filename,
       }));
+    });
+    if (change.length == 0)
+      return {
+        message: "No changes in PR",
+        skipped: true,
+      };
+
+    const aiResponse = await step.run("ai-analyse", async () => {
+      const llmResponse = await run(
+        githubPRAgent,
+        `
+        Pull Request Info: ${(JSON.stringify(pullInfo), null, 2)}
+        \n\n
+        Change: ${(JSON.stringify(change), null, 2)}
+        `,
+      );
+      return {
+        result: llmResponse.finalOutput,
+      };
+    });
+    // await step.run("post-comment", async () => {
+    //   const body = ` ${aiResponse.result.content}\n\n
+    //     Critical Changes:
+    //     ${aiResponse.result.criticalFixes.join("\n")}
+    //     Suggestion:
+    //     ${aiResponse.result.suggestions.join("\n")}
+    //     `;
+
+    //   const reviewResult = await octokit.pulls.createReview({
+    //     owner,
+    //     repo,
+    //     pull_number,
+    //     commit_id: pullInfo.head, //latest commit/head
+    //     event: aiResponse.result.event,
+    //     body,
+    //   });
+
+    //   // Also post a PR-level comment (issues.createComment) referencing the same content
+    //   const commentResult = await octokit.issues.createComment({
+    //     owner,
+    //     repo,
+    //     issue_number: pull_number,
+    //     body,
+    //   });
+
+    //   // return { reviewResult, commentResult };
+    // });
+    await step.run("post-comment", async () => {
+      const { criticalFixes, suggestions, content } = aiResponse.result;
+
+      const sections = [content];
+
+      if (criticalFixes?.length)
+        sections.push(
+          `**Critical Changes:**\n${criticalFixes.map((fix) => `- ${fix}`).join("\n")}`,
+        );
+
+      if (suggestions?.length)
+        sections.push(
+          `**Suggestions:**\n${suggestions.map((suggestion) => `- ${suggestion}`).join("\n")}`,
+        );
+
+      await octokit.issues.createComment({
+        owner,
+        repo,
+        issue_number: pull_number,
+        body: sections.join("\n\n"),
+      });
     });
   },
 );
